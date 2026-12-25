@@ -2134,33 +2134,30 @@ ${body}` : ""}`;
   // src/services/hanzi.js
   var require_hanzi = __commonJS({
     "src/services/hanzi.js"(exports, module) {
-      var PATH = "data/hanzi.json";
-      var table = null;
-      var loading = null;
-      function load() {
-        if (table) return Promise.resolve(table);
-        if (!loading) {
-          loading = fetch(PATH).then((response) => response.ok ? response.json() : {}).catch(() => ({})).then((data) => {
-            table = data && typeof data === "object" ? data : {};
-            return table;
-          });
+      var CHARS_PATH = "data/hanzi-chars.json";
+      var WORDS_PATH = "data/hanzi-words.json";
+      var loads = {};
+      function loadFile(path) {
+        if (!loads[path]) {
+          loads[path] = fetch(path).then((response) => response.ok ? response.json() : {}).catch(() => ({})).then((data) => data && typeof data === "object" ? data : {});
         }
-        return loading;
+        return loads[path];
       }
       async function lookup(word) {
         const key = String(word || "").trim();
         if (!key) return null;
-        const data = await load();
+        if (key.length > 4) return null;
+        const data = await loadFile(key.length === 1 ? CHARS_PATH : WORDS_PATH);
         return data[key] || null;
       }
-      module.exports = { load, lookup };
+      module.exports = { lookup };
     }
   });
 
   // src/version.js
   var require_version = __commonJS({
     "src/version.js"(exports, module) {
-      module.exports = { VERSION: "17.2026.12.25" };
+      module.exports = { VERSION: "18.2026.12.25" };
     }
   });
 
