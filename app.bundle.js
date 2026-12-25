@@ -75,6 +75,13 @@
       var { normalizeText, detectType, tokenize, cacheKey } = require_text();
       var MAX_LENGTH = 500;
       var FALLBACK_TRANSLATION = "\u7FFB\u8BD1\u670D\u52A1\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5";
+      var ONLINE_PROVIDERS = ["tencent", "youdao", "mymemory"];
+      var PROVIDER_NAMES = {
+        offline: "\u79BB\u7EBF\u8BCD\u5178",
+        tencent: "\u817E\u8BAF",
+        youdao: "\u6709\u9053",
+        mymemory: "MyMemory"
+      };
       function youdaoAudio(text) {
         return `https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(text)}&type=2`;
       }
@@ -90,102 +97,23 @@
         const dictionary = deps.dictionary;
         const translator = deps.translator;
         const g2p = deps.g2p;
-        const ecdict = deps.ecdict;
+        const ecdict2 = deps.ecdict;
         const cache2 = deps.cache;
         const now = deps.now || (() => Date.now());
-        async function translateSafe(text, from, to) {
+        function emitTo(onEvent, payload) {
+          if (typeof onEvent !== "function") return;
           try {
-            const result = await translator.translate(
-              text,
-              from ? { from, to: to || "en" } : void 0
-            );
-            return { text: result.text, failed: false };
+            onEvent(payload);
           } catch (error) {
-            return { text: "", failed: true };
           }
         }
-        async function analyzeWord(word, meta) {
-          let dict = null;
-          try {
-            dict = await dictionary.lookupWord(word);
-            meta.sources.push("dictionaryapi");
-          } catch (error) {
-            meta.dictionaryError = true;
-          }
-          const ecdictEntry = ecdict ? ecdict.lookup(word) : null;
-          if (ecdictEntry) {
-            meta.sources.push("ecdict");
-          }
-          let translation = ecdictEntry ? ecdictEntry.translation : "";
-          if (!translation) {
-            const result = await translateSafe(word);
-            translation = result.text;
-            if (result.failed) {
-              meta.translateError = true;
-            }
-          }
-          if (!translation) {
-            translation = FALLBACK_TRANSLATION;
-          }
-          const g2pResult = g2p.wordIpa(word);
-          if (g2pResult.guessed) {
-            meta.unknownWords.push(word);
-          }
-          const wordEntry = {
-            text: word.toLowerCase(),
-            ipaUS: dict && dict.ipaUS || g2pResult.ipa || ecdictEntry && ecdictEntry.phonetic || "",
-            ipaUK: dict && dict.ipaUK || "",
-            audioUS: dict && dict.audioUS || youdaoAudio(word),
-            audioUK: dict && dict.audioUK || "",
-            meanings: dict && dict.meanings || [],
-            guessed: g2pResult.guessed
-          };
-          if (wordEntry.meanings.length === 0) {
-            wordEntry.meanings.push({
-              pos: "",
-              defEn: [],
-              defZh: translation ? [translation] : [],
-              examples: []
-            });
-          } else if (translation) {
-            wordEntry.meanings[0].defZh = [translation];
-          }
-          const examples = (dict && dict.examples || []).slice(0, 3);
-          await Promise.all(
-            examples.map(async (example) => {
-              const translated = await translateSafe(example.en);
-              example.zh = translated.text;
-              example.ipa = g2p.phonemize(example.en).ipa;
-            })
-          );
-          const token = {
-            text: word,
-            kind: "word",
-            ipa: wordEntry.ipaUS,
-            audio: wordEntry.audioUS,
-            key: word.toLowerCase()
-          };
-          return {
-            ok: true,
-            type: "word",
-            input: word,
-            translation,
-            tokens: [token],
-            sentenceIpa: wordEntry.ipaUS,
-            word: wordEntry,
-            examples,
-            meta
-          };
+        function providerList(provider) {
+          return provider === "auto" || !provider ? ONLINE_PROVIDERS.slice() : [provider];
         }
-        async function analyzeSentence(text, meta) {
+        function buildSentence(text) {
           const tokens = tokenize(text).map((token) => {
-            if (token.kind === "punct") {
-              return token;
-            }
+            if (token.kind === "punct") return token;
             const result = g2p.wordIpa(token.text);
-            if (result.guessed) {
-              meta.unknownWords.push(token.text);
-            }
             return Object.assign({}, token, {
               ipa: result.ipa,
               guessed: result.guessed,
@@ -193,42 +121,293 @@
               kind: "word"
             });
           });
-          meta.sources.push("cmudict");
           const sentenceIpa = tokens.map((token) => token.kind === "punct" ? token.text : token.ipa).join(" ").replace(/\s+([,.!?;:])/g, "$1");
-          const translated = await translateSafe(text);
-          meta.sources.push("mymemory");
-          if (translated.failed) {
-            meta.translateError = true;
-          }
+          return { tokens, sentenceIpa };
+        }
+        function runProviders(text, provider, from, to, onEntry) {
+          const names = providerList(provider);
+          let found = false;
+          let resolveWinner;
+          const winnerPromise = new Promise((resolve) => {
+            resolveWinner = resolve;
+          });
+          const tasks = names.map((name) => {
+            const startedAt = now();
+            return translator.translate(text, { from, to, provider: name }).then((res) => ({
+              provider: name,
+              name: PROVIDER_NAMES[name] || name,
+              status: "ok",
+              text: res.text,
+              elapsedMs: now() - startedAt,
+              cached: !!res.cached
+            })).catch(() => ({
+              provider: name,
+              name: PROVIDER_NAMES[name] || name,
+              status: "error",
+              text: "",
+              elapsedMs: now() - startedAt
+            })).then((entry) => {
+              if (onEntry) onEntry(entry);
+              if (entry.status === "ok" && entry.text && !found) {
+                found = true;
+                resolveWinner(name);
+              }
+              return entry;
+            });
+          });
+          Promise.all(tasks).then(() => {
+            if (!found) resolveWinner(null);
+          });
+          return { tasks, winnerPromise };
+        }
+        function pendingEntry(provider) {
           return {
+            provider,
+            name: PROVIDER_NAMES[provider] || provider,
+            status: "pending",
+            text: "",
+            elapsedMs: 0,
+            cached: false
+          };
+        }
+        async function analyzeWord(word, meta, provider, onEvent) {
+          const g2pResult = g2p.wordIpa(word);
+          if (g2pResult.guessed) {
+            meta.unknownWords.push(word);
+          }
+          const audioUS = youdaoAudio(word);
+          const wordKey = word.toLowerCase();
+          const translations = [];
+          if (ecdict2) translations.push(pendingEntry("offline"));
+          providerList(provider).forEach((name) => translations.push(pendingEntry(name)));
+          const result = {
+            ok: true,
+            type: "word",
+            input: word,
+            translation: "",
+            tokens: [
+              { text: word, kind: "word", ipa: g2pResult.ipa || "", audio: audioUS, key: wordKey }
+            ],
+            sentenceIpa: g2pResult.ipa || "",
+            word: {
+              text: wordKey,
+              ipaUS: g2pResult.ipa || "",
+              ipaUK: "",
+              audioUS,
+              audioUK: "",
+              meanings: [],
+              guessed: g2pResult.guessed
+            },
+            examples: [],
+            translations,
+            selectedProvider: "",
+            meta
+          };
+          emitTo(onEvent, { kind: "begin", result });
+          const updateEntry = (entry) => {
+            const index = result.translations.findIndex(
+              (item) => item.provider === entry.provider
+            );
+            if (index >= 0) result.translations[index] = entry;
+            else result.translations.push(entry);
+            emitTo(onEvent, { kind: "translation", entry });
+          };
+          let offlineEntry = null;
+          const offlineTask = (async () => {
+            if (!ecdict2) return;
+            const t0 = now();
+            try {
+              const entry = await ecdict2.lookup(word);
+              if (!entry || !entry.translation) {
+                updateEntry({
+                  provider: "offline",
+                  name: PROVIDER_NAMES.offline,
+                  status: "empty",
+                  text: "",
+                  elapsedMs: now() - t0
+                });
+                return;
+              }
+              offlineEntry = entry;
+              updateEntry({
+                provider: "offline",
+                name: PROVIDER_NAMES.offline,
+                status: "ok",
+                text: entry.translation,
+                phonetic: entry.phonetic || "",
+                elapsedMs: now() - t0
+              });
+            } catch (error) {
+              updateEntry({
+                provider: "offline",
+                name: PROVIDER_NAMES.offline,
+                status: "error",
+                text: "",
+                elapsedMs: now() - t0
+              });
+            }
+          })();
+          const runner = runProviders(word, provider, "en", "zh-CN", updateEntry);
+          const dictPromise = dictionary.lookupWord(word).then((value) => {
+            meta.sources.push("dictionaryapi");
+            return value;
+          }).catch(() => {
+            meta.dictionaryError = true;
+            return null;
+          });
+          const dict = await dictPromise;
+          if (dict) {
+            result.word.ipaUS = dict.ipaUS || result.word.ipaUS;
+            result.word.ipaUK = dict.ipaUK || "";
+            result.word.audioUS = dict.audioUS || audioUS;
+            result.word.audioUK = dict.audioUK || "";
+            result.word.meanings = dict.meanings || [];
+            result.examples = (dict.examples || []).slice(0, 3).map((example) => ({
+              en: example.en,
+              zh: "",
+              ipa: g2p.phonemize(example.en).ipa
+            }));
+          }
+          emitTo(onEvent, { kind: "word", word: result.word, examples: result.examples });
+          if (result.examples.length) {
+            const winner = await runner.winnerPromise;
+            if (winner) {
+              await Promise.all(
+                result.examples.map(async (example) => {
+                  try {
+                    const res = await translator.translate(example.en, {
+                      from: "en",
+                      to: "zh-CN",
+                      provider: winner
+                    });
+                    example.zh = res.text;
+                  } catch (error) {
+                  }
+                })
+              );
+            }
+            emitTo(onEvent, { kind: "examples", examples: result.examples });
+          }
+          await Promise.all([offlineTask, Promise.all(runner.tasks)]);
+          const okEntries = result.translations.filter(
+            (entry) => entry.status === "ok" && entry.text
+          );
+          if (!result.selectedProvider) {
+            const selected = okEntries.find((entry) => entry.provider === "offline") || okEntries[0] || null;
+            if (selected) {
+              result.translation = selected.text;
+              result.selectedProvider = selected.provider;
+            } else {
+              result.translation = FALLBACK_TRANSLATION;
+              meta.translateError = true;
+            }
+          }
+          if (offlineEntry && offlineEntry.phonetic && !result.word.ipaUS) {
+            result.word.ipaUS = offlineEntry.phonetic;
+          }
+          if (result.word.meanings.length === 0) {
+            result.word.meanings.push({
+              pos: "",
+              defEn: [],
+              defZh: result.translation ? [result.translation] : [],
+              examples: []
+            });
+          }
+          return result;
+        }
+        async function analyzeSentence(text, meta, provider, onEvent) {
+          const built = buildSentence(text);
+          meta.sources.push("cmudict");
+          const translations = providerList(provider).map((name) => pendingEntry(name));
+          const result = {
             ok: true,
             type: "sentence",
             input: text,
-            translation: translated.text || FALLBACK_TRANSLATION,
-            tokens,
-            sentenceIpa,
+            translation: "",
+            tokens: built.tokens,
+            sentenceIpa: built.sentenceIpa,
             word: null,
             examples: [],
+            translations,
+            selectedProvider: "",
             meta
           };
-        }
-        async function analyzeChinese(text, meta) {
-          const translated = await translateSafe(text, "zh-CN", "en");
-          meta.sources.push("mymemory-zh");
-          if (translated.failed || !translated.text) {
-            return { ok: false, error: "TRANSLATE_FAILED" };
+          emitTo(onEvent, { kind: "begin", result });
+          const updateEntry = (entry) => {
+            const index = result.translations.findIndex(
+              (item) => item.provider === entry.provider
+            );
+            if (index >= 0) result.translations[index] = entry;
+            else result.translations.push(entry);
+            emitTo(onEvent, { kind: "translation", entry });
+          };
+          const runner = runProviders(text, provider, "en", "zh-CN", updateEntry);
+          await Promise.all(runner.tasks);
+          const okEntries = result.translations.filter(
+            (entry) => entry.status === "ok" && entry.text
+          );
+          if (!result.selectedProvider) {
+            if (okEntries.length) {
+              result.translation = okEntries[0].text;
+              result.selectedProvider = okEntries[0].provider;
+            } else {
+              result.translation = FALLBACK_TRANSLATION;
+              meta.translateError = true;
+            }
           }
-          const english = translated.text;
-          const result = await analyzeSentence(english, meta);
-          const back = result.translation;
-          result.type = "translation";
-          result.input = text;
-          result.english = english;
-          result.translation = english;
-          result.backTranslation = back === FALLBACK_TRANSLATION ? "" : back;
           return result;
         }
-        async function analyze(event) {
+        async function analyzeChinese(text, meta, provider, onEvent) {
+          const translations = providerList(provider).map((name) => pendingEntry(name));
+          const result = {
+            ok: true,
+            type: "translation",
+            input: text,
+            english: "",
+            translation: "",
+            tokens: [],
+            sentenceIpa: "",
+            word: null,
+            examples: [],
+            translations,
+            selectedProvider: "",
+            meta
+          };
+          emitTo(onEvent, { kind: "begin", result });
+          const updateEntry = (entry) => {
+            if (entry.status === "ok" && entry.text) {
+              const built = buildSentence(entry.text);
+              entry.english = entry.text;
+              entry.tokens = built.tokens;
+              entry.sentenceIpa = built.sentenceIpa;
+              meta.sources.push("cmudict");
+            }
+            const index = result.translations.findIndex(
+              (item) => item.provider === entry.provider
+            );
+            if (index >= 0) result.translations[index] = entry;
+            else result.translations.push(entry);
+            emitTo(onEvent, { kind: "translation", entry });
+          };
+          const runner = runProviders(text, provider, "zh-CN", "en", updateEntry);
+          await Promise.all(runner.tasks);
+          const okEntries = result.translations.filter(
+            (entry) => entry.status === "ok" && entry.text
+          );
+          if (!result.selectedProvider) {
+            if (!okEntries.length) {
+              return { ok: false, error: "TRANSLATE_FAILED" };
+            }
+            const first = okEntries[0];
+            result.selectedProvider = first.provider;
+            result.english = first.english || first.text;
+            result.translation = result.english;
+            result.tokens = first.tokens || [];
+            result.sentenceIpa = first.sentenceIpa || "";
+          }
+          return result;
+        }
+        async function analyze(event, onEvent) {
           const startedAt = now();
           const text = normalizeText(event && event.text);
           const mode = event && event.mode || "auto";
@@ -253,11 +432,19 @@
                 cached: true,
                 elapsedMs: now() - startedAt
               });
+              emitTo(onEvent, { kind: "begin", result: result2 });
               return result2;
             }
           }
           const meta = emptyMeta();
-          const result = type === "word" ? await analyzeWord(text, meta) : type === "chinese" ? await analyzeChinese(text, meta) : await analyzeSentence(text, meta);
+          let result;
+          if (type === "word") {
+            result = await analyzeWord(text, meta, provider, onEvent);
+          } else if (type === "chinese") {
+            result = await analyzeChinese(text, meta, provider, onEvent);
+          } else {
+            result = await analyzeSentence(text, meta, provider, onEvent);
+          }
           if (!result.ok) {
             return result;
           }
@@ -268,7 +455,7 @@
           }
           return result;
         }
-        return { analyze };
+        return { analyze, buildSentence };
       }
       module.exports = { createAnalyzer: createAnalyzer2, MAX_LENGTH, youdaoAudio };
     }
@@ -632,23 +819,23 @@
       var { fetchJson: fetchJson2 } = require_http();
       var MYMEMORY_BASE = "https://api.mymemory.translated.net/get";
       var TENCENT_URL = "https://transmart.qq.com/api/imt";
-      var TIMEOUT = 8e3;
+      var TIMEOUTS = { tencent: 3e3, youdao: 3e3, mymemory: 5e3 };
       function shortLang(code) {
         return String(code || "").toLowerCase().startsWith("zh") ? "zh" : "en";
       }
-      function fetchWithTimeout(url, options) {
+      function fetchWithTimeout(url, options, timeout) {
         if (typeof AbortController === "undefined") {
           return fetch(url, options);
         }
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), TIMEOUT);
+        const timer = setTimeout(() => controller.abort(), timeout || 8e3);
         return fetch(url, Object.assign({}, options, { signal: controller.signal })).finally(
           () => clearTimeout(timer)
         );
       }
       function translateMymemory(text, from, to, fetch2) {
         const url = `${MYMEMORY_BASE}?q=${encodeURIComponent(text)}&langpair=${from}|${to}`;
-        return fetch2(url).then((data) => {
+        return fetch2(url, { timeout: TIMEOUTS.mymemory }).then((data) => {
           const translated = data && data.responseData && data.responseData.translatedText;
           if (!translated || /MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(translated)) {
             throw new Error("TRANSLATE_FAILED");
@@ -674,7 +861,7 @@
             target: { lang: shortLang(to) },
             text_domain: "general"
           })
-        });
+        }, TIMEOUTS.tencent);
         if (!response.ok) {
           throw new Error("TRANSLATE_FAILED");
         }
@@ -687,7 +874,7 @@
       }
       async function translateYoudao(text) {
         const url = "https://aidemo.youdao.com/trans?q=" + encodeURIComponent(text) + "&from=Auto&to=Auto";
-        const response = await fetchWithTimeout(url, { method: "GET" });
+        const response = await fetchWithTimeout(url, { method: "GET" }, TIMEOUTS.youdao);
         if (!response.ok) {
           throw new Error("TRANSLATE_FAILED");
         }
@@ -723,6 +910,7 @@
       module.exports = {
         name: "auto",
         PROVIDERS: ORDER,
+        TIMEOUTS,
         translate: translate2,
         translateTencent,
         translateYoudao,
@@ -1285,6 +1473,17 @@ ${body}` : ""}`;
           text
         )}&spd=3&source=web`;
       }
+      function baiduZhUrl(text) {
+        return `https://fanyi.baidu.com/gettts?lan=zh&text=${encodeURIComponent(
+          text
+        )}&spd=3&source=web`;
+      }
+      function speechText(text) {
+        const raw = String(text || "").replace(/\r/g, "").trim();
+        if (!raw) return "";
+        const line = raw.split("\n").find((item) => item.trim()) || raw;
+        return line.replace(/^\[[^\]]*\]\s*/g, "").replace(/^[a-zA-Z]{1,8}\.\s*/, "").replace(/[；;]\s*$/, "").trim();
+      }
       function splitForTts(text, maxLen = 100) {
         const value = String(text || "").trim();
         if (!value) return [];
@@ -1461,13 +1660,46 @@ ${body}` : ""}`;
         };
         next();
       }
+      function playText(text, handlers) {
+        const options = handlers || {};
+        const value = speechText(text);
+        if (!value) {
+          if (options.onError) options.onError(new Error("EMPTY_TEXT"));
+          return;
+        }
+        if (/[\u4e00-\u9fff]/.test(value)) {
+          const token = stopCurrent();
+          startAudio(
+            baiduZhUrl(value),
+            {
+              onEnd: options.onEnd,
+              onError: (error) => {
+                const started = speakWithDevice(
+                  value,
+                  options.onEnd,
+                  () => {
+                    if (options.onError) options.onError(error);
+                  }
+                );
+                if (!started && options.onError) options.onError(error);
+              }
+            },
+            token
+          );
+          return;
+        }
+        playChunks(value, options);
+      }
       module.exports = {
         youdaoUrl,
         baiduUrl,
+        baiduZhUrl,
+        speechText,
         splitForTts,
         play,
         playChunks,
-        playWords
+        playWords,
+        playText
       };
     }
   });
@@ -1856,10 +2088,42 @@ ${body}` : ""}`;
     }
   });
 
+  // src/services/ecdict.js
+  var require_ecdict = __commonJS({
+    "src/services/ecdict.js"(exports, module) {
+      var PATH = "data/ecdict.min.json";
+      var table = null;
+      var loading = null;
+      function load() {
+        if (table) return Promise.resolve(table);
+        if (!loading) {
+          loading = fetch(PATH).then((response) => response.ok ? response.json() : {}).catch(() => ({})).then((data) => {
+            table = data && typeof data === "object" ? data : {};
+            return table;
+          });
+        }
+        return loading;
+      }
+      async function lookup(word) {
+        const key = String(word || "").trim().toLowerCase();
+        if (!key) return null;
+        const data = await load();
+        const entry = data[key];
+        if (!entry) return null;
+        return {
+          // 数据里的换行是字面量 "\n"，这里还原成真正的换行
+          translation: String(entry.t || "").replace(/\\n/g, "\n"),
+          phonetic: entry.p || ""
+        };
+      }
+      module.exports = { load, lookup };
+    }
+  });
+
   // src/version.js
   var require_version = __commonJS({
     "src/version.js"(exports, module) {
-      module.exports = { VERSION: "14.2026.11.23" };
+      module.exports = { VERSION: "15.2026.12.25" };
     }
   });
 
@@ -1878,6 +2142,7 @@ ${body}` : ""}`;
   var { exportFile, pickTextFile } = require_capacitor();
   var { PHONEMES } = require_phonemes();
   var cmudict = require_cmudict_min();
+  var ecdict = require_ecdict();
   var { VERSION } = require_version();
   var state = {
     tab: "query",
@@ -1914,6 +2179,7 @@ ${body}` : ""}`;
             )
           )
         },
+        ecdict,
         g2p: createG2P(cmudict)
       });
     }
@@ -2335,6 +2601,67 @@ ${body}` : ""}`;
           </div>`
     ).join("") : '<div class="empty">\u6682\u65E0\u4F8B\u53E5</div>'}`;
   }
+  function renderTranslationRows(result) {
+    const entries = result.translations || [];
+    if (!entries.length) return "";
+    const multi = entries.length > 1;
+    const rows = entries.map((entry) => {
+      const name = esc(entry.name || entry.provider);
+      const provider = esc(entry.provider);
+      if (entry.status === "pending") {
+        return `<button class="source-row pending" type="button" disabled data-provider="${provider}">
+          <span class="source-spinner"></span>
+          <span class="source-name">${name}</span>
+          <span class="source-text muted">\u67E5\u8BE2\u4E2D\u2026</span>
+          <span class="source-meta"></span>
+        </button>`;
+      }
+      if (entry.status === "empty") {
+        return `<div class="source-row failed" data-provider="${provider}">
+          <span class="source-radio"></span>
+          <span class="source-name">${name}</span>
+          <span class="source-text muted">\u672A\u6536\u5F55</span>
+          <span class="source-meta"></span>
+        </div>`;
+      }
+      if (entry.status !== "ok") {
+        const seconds = entry.elapsedMs ? `${(entry.elapsedMs / 1e3).toFixed(1)}s` : "";
+        return `<button class="source-row failed" type="button" data-provider="${provider}" data-retry="1">
+          <span class="source-radio">!</span>
+          <span class="source-name">${name}</span>
+          <span class="source-text muted">\u4E0D\u53EF\u7528\uFF08\u70B9\u6B64\u91CD\u8BD5\uFF09</span>
+          <span class="source-meta">${seconds}</span>
+        </button>`;
+      }
+      const selected = result.selectedProvider === entry.provider;
+      const meta = entry.cached ? "\u7F13\u5B58" : entry.elapsedMs != null ? `${(entry.elapsedMs / 1e3).toFixed(2)}s` : "";
+      return `<button class="source-row${selected ? " selected" : ""}" type="button" data-provider="${provider}">
+        <span class="source-radio">${selected ? "\u2713" : ""}</span>
+        <span class="source-name">${name}</span>
+        <span class="source-text">${esc(entry.text)}</span>
+        <span class="source-meta${entry.cached ? " cached" : ""}">${meta}</span>
+      </button>`;
+    }).join("");
+    return `<div class="source-block">
+    <div class="source-title">
+      <span><b>\u7FFB\u8BD1\u7ED3\u679C</b> \xB7 ${multi ? "\u591A\u6765\u6E90\u5E76\u884C" : "\u5F53\u524D\u6240\u9009\u670D\u52A1"}</span>
+      <span>\u70B9\u51FB\u5DF2\u8FD4\u56DE\u7684\u6765\u6E90\u5373\u53EF\u9009\u7528\u5E76\u6717\u8BFB</span>
+    </div>
+    ${rows}
+  </div>`;
+  }
+  function translationTextHtml(result) {
+    if (result.translation) return esc(result.translation);
+    const hasRows = (result.translations || []).length > 0;
+    if (hasRows) {
+      return '<span class="loading"><span class="source-spinner"></span>\u6B63\u5728\u67E5\u8BE2\u7FFB\u8BD1\u2026</span>';
+    }
+    return esc(result.translation || "\u6682\u65E0\u7FFB\u8BD1");
+  }
+  function noticeHtml(result) {
+    const meta = result.meta || {};
+    return `${meta.translateError ? '<div class="notice">\u514D\u8D39\u7FFB\u8BD1\u989D\u5EA6\u53EF\u80FD\u5DF2\u7528\u5C3D\uFF0C\u53EF\u7A0D\u540E\u91CD\u8BD5</div>' : ""}${meta.dictionaryError ? '<div class="notice">\u8BCD\u5178\u670D\u52A1\u6682\u4E0D\u53EF\u7528\uFF0C\u97F3\u6807\u4E3A\u89C4\u5219\u63A8\u6D4B</div>' : ""}`;
+  }
   function renderResult(result) {
     state.result = result;
     state.favorite = false;
@@ -2342,26 +2669,112 @@ ${body}` : ""}`;
     const html = `
     <div class="result-card">
       ${result.type === "translation" ? `<div class="translation-source">\u4E2D\u6587\uFF1A${esc(result.input)}</div>` : ""}
-      <div class="translation">${esc(result.translation || "\u6682\u65E0\u7FFB\u8BD1")}</div>
+      <div class="translation">${translationTextHtml(result)}</div>
+      <div id="translation-rows-wrap">${renderTranslationRows(result)}</div>
       ${result.type === "translation" ? '<div class="translation-note">\u70B9\u51FB\u4E0B\u65B9\u4EFB\u610F\u5355\u8BCD\u53EF\u5355\u72EC\u6717\u8BFB</div>' : ""}
-      ${result.meta && result.meta.translateError ? '<div class="notice">\u514D\u8D39\u7FFB\u8BD1\u989D\u5EA6\u53EF\u80FD\u5DF2\u7528\u5C3D\uFF0C\u53EF\u7A0D\u540E\u91CD\u8BD5</div>' : ""}
-      ${result.meta && result.meta.dictionaryError ? '<div class="notice">\u8BCD\u5178\u670D\u52A1\u6682\u4E0D\u53EF\u7528\uFF0C\u97F3\u6807\u4E3A\u89C4\u5219\u63A8\u6D4B</div>' : ""}
-      ${renderIpaLine(result.tokens)}
+      <div id="notice-wrap">${noticeHtml(result)}</div>
+      <div id="ipa-wrap">${(result.tokens || []).length ? renderIpaLine(result.tokens) : ""}</div>
       <div class="actions">
         <button class="btn" data-action="sentence">\u6717\u8BFB\u6574\u53E5</button>
         ${result.type === "translation" ? '<button class="btn" data-action="words">\u9010\u8BCD\u6717\u8BFB</button>' : ""}
         <button class="btn" data-action="favorite">\u6536\u85CF</button>
         ${result.type === "word" ? '<button class="btn" data-action="addword">\u52A0\u5165\u751F\u8BCD\u672C</button>' : ""}
-        ${degraded ? '<button class="btn" data-action="retry">\u91CD\u8BD5</button>' : ""}
+        <button class="btn" data-action="retry"${degraded ? "" : " hidden"}>\u91CD\u8BD5</button>
       </div>
-      ${result.word ? renderWordBlock(result.word) : ""}
-      ${result.type === "word" ? renderExamples(result) : ""}
+      <div id="word-wrap">${result.word ? renderWordBlock(result.word) : ""}</div>
+      <div id="examples-wrap">${result.type === "word" ? renderExamples(result) : ""}</div>
     </div>`;
     $("#result").innerHTML = html;
     state.currentSplit = null;
     if (result.type === "word" && result.word) {
       renderSplitCard(result.word.text);
     }
+  }
+  function updateTranslationDom(result) {
+    if (!result || state.result !== result) return;
+    const text = $("#result .translation");
+    if (text) text.innerHTML = translationTextHtml(result);
+    const rows = $("#translation-rows-wrap");
+    if (rows) rows.innerHTML = renderTranslationRows(result);
+    if (result.type === "translation") {
+      const ipa = $("#ipa-wrap");
+      if (ipa) ipa.innerHTML = (result.tokens || []).length ? renderIpaLine(result.tokens) : "";
+    }
+  }
+  function updateWordDom(result) {
+    if (!result || state.result !== result) return;
+    const ipa = $("#ipa-wrap");
+    if (ipa) ipa.innerHTML = (result.tokens || []).length ? renderIpaLine(result.tokens) : "";
+    const word = $("#word-wrap");
+    if (word) word.innerHTML = result.word ? renderWordBlock(result.word) : "";
+    if (result.type === "word" && result.word) {
+      renderSplitCard(result.word.text);
+    }
+    const examples = $("#examples-wrap");
+    if (examples) examples.innerHTML = result.type === "word" ? renderExamples(result) : "";
+  }
+  function updateMetaDom(result) {
+    if (!result || state.result !== result) return;
+    const meta = result.meta || {};
+    const notices = $("#notice-wrap");
+    if (notices) notices.innerHTML = noticeHtml(result);
+    const retry = $('#result .actions [data-action="retry"]');
+    if (retry) retry.hidden = !(meta.translateError || meta.dictionaryError);
+  }
+  function applyTranslationSelection(result, provider) {
+    if (!result) return false;
+    const entry = (result.translations || []).find(
+      (item) => item.provider === provider && item.status === "ok" && item.text
+    );
+    if (!entry) return false;
+    result.selectedProvider = provider;
+    if (result.type === "translation") {
+      result.english = entry.english || entry.text;
+      result.translation = result.english;
+      result.tokens = entry.tokens || [];
+      result.sentenceIpa = entry.sentenceIpa || "";
+    } else {
+      result.translation = entry.text;
+    }
+    return true;
+  }
+  async function retryTranslation(provider) {
+    const result = state.result;
+    if (!result) return;
+    const entry = (result.translations || []).find((item) => item.provider === provider);
+    if (!entry || entry.provider === "offline") return;
+    const from = result.type === "translation" ? "zh-CN" : "en";
+    const to = result.type === "translation" ? "en" : "zh-CN";
+    const text = result.input;
+    entry.status = "pending";
+    entry.text = "";
+    updateTranslationDom(result);
+    const startedAt = Date.now();
+    try {
+      const translated = await translate.translate(text, {
+        fetchJson,
+        provider,
+        from,
+        to
+      });
+      entry.status = "ok";
+      entry.text = translated.text;
+      entry.cached = false;
+      entry.elapsedMs = Date.now() - startedAt;
+      if (result.type === "translation") {
+        const built = getAnalyzer().buildSentence(translated.text);
+        entry.english = translated.text;
+        entry.tokens = built.tokens;
+        entry.sentenceIpa = built.sentenceIpa;
+      }
+      if (applyTranslationSelection(result, provider)) {
+        audio.playText(entry.text, { onError: () => toast("\u6717\u8BFB\u6682\u4E0D\u53EF\u7528") });
+      }
+    } catch (error) {
+      entry.status = "error";
+      entry.elapsedMs = Date.now() - startedAt;
+    }
+    updateTranslationDom(result);
   }
   async function doAnalyze(force = false) {
     const input = $("#input");
@@ -2377,19 +2790,78 @@ ${body}` : ""}`;
     }
     $("#analyze-btn").disabled = true;
     setStatus("\u6B63\u5728\u67E5\u8BE2\u2026");
+    let live = null;
+    const handleEvent = (event) => {
+      if (!event) return;
+      if (event.kind === "begin") {
+        live = event.result;
+        state.result = live;
+        setStatus("");
+        renderResult(live);
+        return;
+      }
+      if (!live) return;
+      if (event.kind === "translation") {
+        const entry = event.entry;
+        if (!live.translations) live.translations = [];
+        const index = live.translations.findIndex(
+          (item) => item.provider === entry.provider
+        );
+        if (index >= 0) live.translations[index] = entry;
+        else live.translations.push(entry);
+        if (entry.status === "ok" && entry.text) {
+          const current = live.translations.find(
+            (item) => item.provider === live.selectedProvider && item.status === "ok"
+          );
+          if (!current) {
+            const okEntries = live.translations.filter(
+              (item) => item.status === "ok" && item.text
+            );
+            const pick = live.type === "word" ? okEntries.find((item) => item.provider === "offline") || okEntries[0] : okEntries[0];
+            if (pick) applyTranslationSelection(live, pick.provider);
+          }
+        }
+        updateTranslationDom(live);
+        return;
+      }
+      if (event.kind === "word") {
+        live.word = event.word;
+        live.examples = event.examples || live.examples;
+        updateWordDom(live);
+        return;
+      }
+      if (event.kind === "examples") {
+        live.examples = event.examples || live.examples;
+        updateWordDom(live);
+      }
+    };
     try {
-      const result = await getAnalyzer().analyze({
-        text,
-        mode: "auto",
-        force,
-        provider: state.translationProvider
-      });
+      const result = await getAnalyzer().analyze(
+        {
+          text,
+          mode: "auto",
+          force,
+          provider: state.translationProvider
+        },
+        handleEvent
+      );
       if (!result.ok) {
         setStatus(errorText(result.error), true);
         return;
       }
+      live = result;
       setStatus("");
-      renderResult(result);
+      if (state.result !== result || !$("#result .result-card")) {
+        state.result = result;
+        renderResult(result);
+      } else {
+        updateTranslationDom(result);
+        updateWordDom(result);
+        updateMetaDom(result);
+        if (result.type === "word" && result.word && !state.currentSplit) {
+          renderSplitCard(result.word.text);
+        }
+      }
       storage.addHistory({
         text: result.input,
         type: result.type,
@@ -2447,6 +2919,25 @@ ${body}` : ""}`;
     toast("\u5DF2\u52A0\u5165\u751F\u8BCD\u672C");
   }
   function onResultClick(event) {
+    const sourceRow = event.target.closest(".source-row");
+    if (sourceRow) {
+      const provider = sourceRow.dataset.provider;
+      if (sourceRow.classList.contains("pending")) return;
+      if (sourceRow.dataset.retry === "1" || sourceRow.classList.contains("failed")) {
+        retryTranslation(provider);
+        return;
+      }
+      if (applyTranslationSelection(state.result, provider)) {
+        const entry = (state.result.translations || []).find(
+          (item) => item.provider === provider
+        );
+        updateTranslationDom(state.result);
+        if (entry) {
+          audio.playText(entry.text, { onError: () => toast("\u6717\u8BFB\u6682\u4E0D\u53EF\u7528") });
+        }
+      }
+      return;
+    }
     const word = event.target.closest("button.word");
     if (word) {
       playWord(word.dataset.word);

@@ -1,9 +1,9 @@
-const CACHE_NAME = "english-ipa-v14";
+const CACHE_NAME = "english-ipa-v15";
 const CORE_ASSETS = [
   "./",
   "index.html",
-  "style.css?v=14",
-  "app.bundle.js?v=14",
+  "style.css?v=15",
+  "app.bundle.js?v=15",
   "manifest.webmanifest",
   "data/word-splits.json",
   "icons/icon-180.png",
