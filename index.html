@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
   <title>English IPA · 英语学习</title>
-  <link rel="stylesheet" href="style.css?v=16">
+  <link rel="stylesheet" href="style.css?v=17">
 </head>
 <body class="theme-light">
   <header class="topbar">
@@ -79,11 +79,9 @@
         <h3>翻译服务</h3>
         <div class="chips" id="provider-row">
           <button class="chip" data-provider="auto">自动（推荐）</button>
-          <button class="chip" data-provider="tencent">腾讯</button>
-          <button class="chip" data-provider="youdao">有道</button>
           <button class="chip" data-provider="mymemory">MyMemory</button>
         </div>
-        <div class="muted">自动模式依次尝试：腾讯 → 有道 → MyMemory</div>
+        <div class="muted">自动模式：离线词典（单词）+ MyMemory</div>
       </div>
 
       <div class="card">
@@ -145,7 +143,7 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="app.bundle.js?v=16"></script>
+  <script src="app.bundle.js?v=17"></script>
   <script>
     if ("serviceWorker" in navigator) {
       var hadController = !!navigator.serviceWorker.controller;

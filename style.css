@@ -250,6 +250,30 @@ main {
 .pronounce-card .word-head { margin-top: 12px; }
 .meaning-card .meaning:first-child { margin-top: 0; }
 .examples-card .section-title { margin-top: 0; }
+
+/* 汉字信息卡片（整词）与按钮链接 */
+.hanzi-card {
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+}
+.hanzi-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.hanzi-speak {
+  width: 40px; height: 40px; border-radius: 12px; border: none;
+  background: var(--primary-soft); color: var(--primary);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.hanzi-speak:active { filter: brightness(0.95); }
+.hanzi-word { font-size: 24px; font-weight: 700; }
+.hanzi-pinyin { color: var(--muted); font-size: 16px; }
+.hanzi-wubi {
+  margin-left: auto; font-size: 13px; color: var(--muted);
+  background: var(--card); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px;
+}
+.hanzi-explain { margin-top: 10px; font-size: 14px; line-height: 1.7; white-space: pre-line; }
+.actions a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .row { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .big-word { font-size: 32px; font-weight: 700; }
 .ipa {
