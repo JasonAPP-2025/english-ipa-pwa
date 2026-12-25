@@ -273,6 +273,15 @@ main {
   background: var(--card); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px;
 }
 .hanzi-explain { margin-top: 10px; font-size: 14px; line-height: 1.7; white-space: pre-line; }
+.hanzi-chars { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 12px; }
+.hanzi-char { padding-top: 12px; margin-top: 12px; border-top: 1px dashed var(--border); }
+.hanzi-char:first-child { border-top: none; margin-top: 0; padding-top: 0; }
+.hanzi-char-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hanzi-char-head .hanzi-speak { width: 34px; height: 34px; border-radius: 10px; }
+.hanzi-char-head .hanzi-word { font-size: 20px; }
+.hanzi-char-head .hanzi-pinyin { font-size: 14px; }
+.hanzi-char-head .hanzi-wubi { margin-left: auto; font-size: 12px; padding: 2px 9px; }
+.hanzi-char .hanzi-explain { margin-top: 6px; font-size: 13px; padding-left: 42px; }
 .actions a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .row { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .big-word { font-size: 32px; font-weight: 700; }

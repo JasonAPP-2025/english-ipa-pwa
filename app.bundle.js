@@ -144,6 +144,8 @@
               let reason = "";
               if (error && (error.name === "AbortError" || error.code === "ABORT_ERR")) {
                 reason = "timeout";
+              } else if (error && error.code === "INVALID_RESULT") {
+                reason = "invalid";
               } else if (error && error.code === 429) {
                 reason = "quota";
               } else if (error && error.message === "RATE_LIMITED") {
@@ -844,14 +846,32 @@
           () => clearTimeout(timer)
         );
       }
+      function isValidMymemoryText(value) {
+        const text = String(value || "").trim();
+        if (!text) return false;
+        if (/^https?:\/\//i.test(text)) return false;
+        if (text.includes("://") || /www\./i.test(text)) return false;
+        if (/MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(text)) return false;
+        return true;
+      }
       function translateMymemory(text, from, to, fetch2) {
         const url = `${MYMEMORY_BASE}?q=${encodeURIComponent(text)}&langpair=${from}|${to}`;
         return fetch2(url, { timeout: TIMEOUTS.mymemory }).then((data) => {
-          const translated = data && data.responseData && data.responseData.translatedText;
-          if (!translated || /MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(translated)) {
-            throw new Error("TRANSLATE_FAILED");
+          const candidates = [];
+          const primary = data && data.responseData && data.responseData.translatedText;
+          if (primary) candidates.push(primary);
+          if (data && Array.isArray(data.matches)) {
+            data.matches.forEach((match) => {
+              if (match && match.translation) candidates.push(match.translation);
+            });
           }
-          return { text: translated, provider: "mymemory" };
+          const translated = candidates.find(isValidMymemoryText);
+          if (!translated) {
+            const error = new Error("INVALID_RESULT");
+            error.code = "INVALID_RESULT";
+            throw error;
+          }
+          return { text: String(translated).trim(), provider: "mymemory" };
         });
       }
       async function translateTencent(text, from, to) {
@@ -2157,7 +2177,7 @@ ${body}` : ""}`;
   // src/version.js
   var require_version = __commonJS({
     "src/version.js"(exports, module) {
-      module.exports = { VERSION: "18.2026.12.25" };
+      module.exports = { VERSION: "19.2026.12.25" };
     }
   });
 
@@ -2667,7 +2687,7 @@ ${body}` : ""}`;
       }
       if (entry.status !== "ok") {
         const seconds = entry.elapsedMs ? `${(entry.elapsedMs / 1e3).toFixed(1)}s` : "";
-        const reasonText = entry.reason === "timeout" ? "\u8D85\u65F6\uFF08\u70B9\u6B64\u91CD\u8BD5\uFF09" : entry.reason === "quota" ? "\u989D\u5EA6\u5DF2\u7528\u5B8C\uFF08\u70B9\u6B64\u91CD\u8BD5\uFF09" : "\u4E0D\u53EF\u7528\uFF08\u70B9\u6B64\u91CD\u8BD5\uFF09";
+        const reasonText = entry.reason === "timeout" ? "\u8D85\u65F6\uFF08\u70B9\u6B64\u91CD\u8BD5\uFF09" : entry.reason === "quota" ? "\u989D\u5EA6\u5DF2\u7528\u5B8C\uFF08\u70B9\u6B64\u91CD\u8BD5\uFF09" : entry.reason === "invalid" ? "\u7ED3\u679C\u65E0\u6548\uFF08\u70B9\u6B64\u91CD\u8BD5\uFF09" : "\u4E0D\u53EF\u7528\uFF08\u70B9\u6B64\u91CD\u8BD5\uFF09";
         return `<button class="source-row failed" type="button" data-provider="${provider}" data-retry="1">
           <span class="source-radio">!</span>
           <span class="source-name">${name}</span>
@@ -2710,22 +2730,70 @@ ${body}` : ""}`;
     const to = result.type === "translation" ? "en" : "zh-Hans";
     return `https://cn.bing.com/translator?ref=TThis&from=${from}&to=${to}&text=${encodeURIComponent(text)}`;
   }
-  function renderHanziCard(entry, word) {
-    if (!entry) return "";
+  function hanziSpeakSvg(size) {
+    const s = size || 20;
+    return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>`;
+  }
+  function renderWholeHanzi(entry, word) {
     const pinyin = entry.p ? `(${esc(entry.p)})` : "";
     const wubi = entry.w ? `<span class="hanzi-wubi">\u4E94\u7B1486\uFF1A${esc(entry.w)}</span>` : "";
     const explain = entry.e ? `<div class="hanzi-explain">${esc(entry.e)}</div>` : "";
     return `<div class="hanzi-card">
     <div class="hanzi-head">
-      <button class="hanzi-speak" type="button" data-hanzi-speak title="\u6717\u8BFB" aria-label="\u6717\u8BFB">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
-      </button>
+      <button class="hanzi-speak" type="button" data-hanzi-speak title="\u6717\u8BFB" aria-label="\u6717\u8BFB">${hanziSpeakSvg(20)}</button>
       <span class="hanzi-word">${esc(word)}</span>
       <span class="hanzi-pinyin">${pinyin}</span>
       ${wubi}
     </div>
     ${explain}
   </div>`;
+  }
+  function renderHanziCard(info, word) {
+    if (!info) return "";
+    if (info.entry && (info.entry.e || info.entry.p)) {
+      return renderWholeHanzi(info.entry, word);
+    }
+    const chars = info.chars || [];
+    if (!chars.length) return "";
+    const joinedPinyin = chars.map((item) => (item.info.p || "").trim()).filter(Boolean).join(" ");
+    const wordWubi = info.entry && info.entry.w ? `<span class="hanzi-wubi">\u4E94\u7B1486\uFF1A${esc(info.entry.w)}</span>` : "";
+    const rows = chars.map(({ ch, info: c }) => {
+      const pinyin = c.p ? `(${esc(c.p)})` : "";
+      const wubi = c.w ? `<span class="hanzi-wubi">\u4E94\u7B1486\uFF1A${esc(c.w)}</span>` : "";
+      const explain = c.e ? `<div class="hanzi-explain">${esc(c.e)}</div>` : "";
+      return `<div class="hanzi-char">
+        <div class="hanzi-char-head">
+          <button class="hanzi-speak" type="button" data-hanzi-speak data-hanzi-char="${esc(ch)}" title="\u6717\u8BFB" aria-label="\u6717\u8BFB">${hanziSpeakSvg(18)}</button>
+          <span class="hanzi-word">${esc(ch)}</span>
+          <span class="hanzi-pinyin">${pinyin}</span>
+          ${wubi}
+        </div>
+        ${explain}
+      </div>`;
+    }).join("");
+    return `<div class="hanzi-card">
+    <div class="hanzi-head">
+      <span class="hanzi-word">${esc(word)}</span>
+      ${joinedPinyin ? `<span class="hanzi-pinyin">(${esc(joinedPinyin)})</span>` : ""}
+      ${wordWubi}
+    </div>
+    <div class="hanzi-chars">${rows}</div>
+  </div>`;
+  }
+  async function lookupHanziInfo(text) {
+    const key = String(text || "").trim();
+    if (!key || key.length > 4) return null;
+    const entry = await hanzi.lookup(key);
+    if (entry && (entry.e || entry.p)) {
+      return { word: key, entry, chars: [] };
+    }
+    const chars = [];
+    for (const ch of key) {
+      const info = await hanzi.lookup(ch);
+      if (info) chars.push({ ch, info });
+    }
+    if (!chars.length && !entry) return null;
+    return { word: key, entry: entry || null, chars };
   }
   function updateHanziDom(result) {
     if (!result || state.result !== result) return;
@@ -2841,6 +2909,7 @@ ${body}` : ""}`;
       entry.status = "ok";
       entry.text = translated.text;
       entry.cached = false;
+      entry.reason = "";
       entry.elapsedMs = Date.now() - startedAt;
       if (result.type === "translation") {
         const built = getAnalyzer().buildSentence(translated.text);
@@ -2853,6 +2922,7 @@ ${body}` : ""}`;
       }
     } catch (error) {
       entry.status = "error";
+      entry.reason = error && error.code === "INVALID_RESULT" ? "invalid" : error && error.name === "AbortError" ? "timeout" : error && (error.code === 429 || error.message === "RATE_LIMITED") ? "quota" : "";
       entry.elapsedMs = Date.now() - startedAt;
     }
     updateTranslationDom(result);
@@ -2880,9 +2950,9 @@ ${body}` : ""}`;
         setStatus("");
         renderResult(live);
         if (live.type === "translation") {
-          hanzi.lookup(live.input).then((entry) => {
-            if (!entry || state.result !== live) return;
-            live.hanzi = entry;
+          lookupHanziInfo(live.input).then((info) => {
+            if (!info || state.result !== live) return;
+            live.hanzi = info;
             updateHanziDom(live);
           }).catch(() => {
           });
@@ -3010,8 +3080,10 @@ ${body}` : ""}`;
   function onResultClick(event) {
     const hanziSpeak = event.target.closest("[data-hanzi-speak]");
     if (hanziSpeak) {
-      if (state.result && state.result.input) {
-        audio.playText(state.result.input, { onError: () => toast("\u6717\u8BFB\u6682\u4E0D\u53EF\u7528") });
+      const single = hanziSpeak.dataset.hanziChar;
+      const text = single || state.result && state.result.input;
+      if (text) {
+        audio.playText(text, { onError: () => toast("\u6717\u8BFB\u6682\u4E0D\u53EF\u7528") });
       }
       return;
     }
