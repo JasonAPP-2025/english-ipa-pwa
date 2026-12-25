@@ -1,9 +1,9 @@
-const CACHE_NAME = "english-ipa-v20";
+const CACHE_NAME = "english-ipa-v21";
 const CORE_ASSETS = [
   "./",
   "index.html",
-  "style.css?v=20",
-  "app.bundle.js?v=20",
+  "style.css?v=21",
+  "app.bundle.js?v=21",
   "manifest.webmanifest",
   "data/word-splits.json",
   "icons/icon-180.png",
@@ -17,19 +17,33 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE_NAME);
-      await cache.addAll(CORE_ASSETS);
+      await Promise.all(
+        CORE_ASSETS.map((url) =>
+          fetch(new Request(url, { cache: "no-store" })).then((response) => {
+            if (response && response.ok) return cache.put(url, response);
+          }).catch(() => {})
+        )
+      );
       try {
-        const response = await fetch("audio/manifest.json");
+        const response = await fetch("audio/manifest.json", { cache: "no-store" });
         const files = await response.json();
-        await cache.addAll(
-          files.map((name) => `audio/phonemes/${name}`)
+        await Promise.all(
+          files.map((name) =>
+            fetch(`audio/phonemes/${name}`, { cache: "no-store" }).then((res) => {
+              if (res && res.ok) return cache.put(`audio/phonemes/${name}`, res);
+            }).catch(() => {})
+          )
         );
       } catch (error) {
         // 音频清单失败不阻塞安装，音频仍可在线播放
       }
-      await self.skipWaiting();
     })()
   );
+});
+
+// 新版本先处于等待状态，由页面横幅提示后点击「立即更新」再激活
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
@@ -55,7 +69,7 @@ self.addEventListener("fetch", (event) => {
 
   if (request.mode === "navigate") {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: "no-store" })
         .then((response) => {
           if (response && response.ok) return response;
           return caches.match("index.html").then((cached) => cached || response);

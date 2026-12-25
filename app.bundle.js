@@ -2177,7 +2177,97 @@ ${body}` : ""}`;
   // src/version.js
   var require_version = __commonJS({
     "src/version.js"(exports, module) {
-      module.exports = { VERSION: "20.2026.12.25" };
+      module.exports = { VERSION: "21.2026.12.25" };
+    }
+  });
+
+  // src/services/updater.js
+  var require_updater = __commonJS({
+    "src/services/updater.js"(exports, module) {
+      function initUpdater2() {
+        const banner = document.getElementById("updateBanner");
+        const api = {
+          state: () => ({ banner: !!(banner && !banner.hidden), waiting: false, hasController: false })
+        };
+        if (!banner || !("serviceWorker" in navigator) || !/^https?:$/.test(location.protocol)) {
+          return api;
+        }
+        const btnUpdate = banner.querySelector(".ub-action");
+        const btnClose = banner.querySelector(".ub-close");
+        let reg = null;
+        let reloading = false;
+        const show = () => {
+          banner.hidden = false;
+        };
+        const hide = () => {
+          banner.hidden = true;
+        };
+        const watchWorker = (worker) => {
+          if (!worker) return;
+          const onState = () => {
+            if (worker.state === "installed" && navigator.serviceWorker.controller) show();
+          };
+          onState();
+          worker.addEventListener("statechange", onState);
+        };
+        const bindRegistration = (r) => {
+          reg = r;
+          if (r.waiting) show();
+          if (r.installing) watchWorker(r.installing);
+          r.addEventListener("updatefound", () => watchWorker(r.installing));
+        };
+        const checkForUpdate = () => {
+          if (!navigator.onLine || !reg) return;
+          reg.update().then(() => {
+            if (reg.waiting) show();
+          }).catch(() => {
+          });
+        };
+        const applyUpdate = () => {
+          if (reloading) return;
+          const worker = reg && (reg.waiting || reg.installing);
+          if (!worker) {
+            reloading = true;
+            location.reload();
+            return;
+          }
+          navigator.serviceWorker.addEventListener("controllerchange", () => {
+            if (reloading) return;
+            reloading = true;
+            location.reload();
+          }, { once: true });
+          const skip = () => worker.postMessage({ type: "SKIP_WAITING" });
+          if (worker.state === "installed") {
+            skip();
+          } else {
+            const onState = () => {
+              if (worker.state === "installed") {
+                worker.removeEventListener("statechange", onState);
+                skip();
+              }
+            };
+            worker.addEventListener("statechange", onState);
+          }
+        };
+        btnUpdate.addEventListener("click", applyUpdate);
+        btnClose.addEventListener("click", hide);
+        const register = () => {
+          navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(bindRegistration).catch(() => {
+          });
+        };
+        if (document.readyState === "complete") register();
+        else window.addEventListener("load", register, { once: true });
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") checkForUpdate();
+        });
+        api.state = () => ({
+          banner: !banner.hidden,
+          waiting: !!(reg && reg.waiting),
+          hasController: !!navigator.serviceWorker.controller
+        });
+        return api;
+      }
+      module.exports = { initUpdater: initUpdater2 };
     }
   });
 
@@ -2199,6 +2289,7 @@ ${body}` : ""}`;
   var ecdict = require_ecdict();
   var hanzi = require_hanzi();
   var { VERSION } = require_version();
+  var { initUpdater } = require_updater();
   var state = {
     tab: "query",
     result: null,
@@ -3496,6 +3587,7 @@ ${body}` : ""}`;
     bindEvents();
     switchTab("query");
     refreshAudioSettings();
+    window.__ipaUpdater = initUpdater();
   }
   document.addEventListener("DOMContentLoaded", init);
 })();
