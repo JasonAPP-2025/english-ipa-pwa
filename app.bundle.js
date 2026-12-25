@@ -2123,7 +2123,7 @@ ${body}` : ""}`;
   // src/version.js
   var require_version = __commonJS({
     "src/version.js"(exports, module) {
-      module.exports = { VERSION: "15.2026.12.25" };
+      module.exports = { VERSION: "16.2026.12.25" };
     }
   });
 
@@ -2493,9 +2493,18 @@ ${body}` : ""}`;
       </div>`;
     }).join("")}</div>`;
   }
-  function renderWordBlock(word) {
+  function renderWordHead(word) {
     if (!word) return "";
-    const meanings = (word.meanings || []).map(
+    return `<div class="row word-head">
+    <span class="big-word">${esc(word.text)}</span>
+    <span class="ipa">/${esc(word.ipaUS)}/</span>
+    ${word.ipaUK ? `<span class="ipa uk">UK /${esc(word.ipaUK)}/</span>` : ""}
+  </div>
+  ${word.guessed ? '<div class="notice">\u97F3\u6807\u4E3A\u89C4\u5219\u63A8\u6D4B</div>' : ""}`;
+  }
+  function renderMeanings(word) {
+    if (!word) return "";
+    return (word.meanings || []).map(
       (meaning) => `
       <div class="meaning">
         ${meaning.pos ? `<span class="pos">${esc(meaning.pos)}</span>` : ""}
@@ -2503,15 +2512,12 @@ ${body}` : ""}`;
         ${(meaning.defEn || []).map((item) => `<div class="def-en">${esc(item)}</div>`).join("")}
       </div>`
     ).join("");
+  }
+  function renderWordBlock(word) {
+    if (!word) return "";
     return `<div class="word-block">
-    <div class="row">
-      <span class="big-word">${esc(word.text)}</span>
-      <span class="ipa">/${esc(word.ipaUS)}/</span>
-      ${word.ipaUK ? `<span class="ipa uk">UK /${esc(word.ipaUK)}/</span>` : ""}
-    </div>
-    ${word.guessed ? '<div class="notice">\u97F3\u6807\u4E3A\u89C4\u5219\u63A8\u6D4B</div>' : ""}
     <div id="word-split"></div>
-    ${meanings}
+    <div class="meaning-card">${renderMeanings(word)}</div>
   </div>`;
   }
   async function renderSplitCard(word) {
@@ -2662,6 +2668,9 @@ ${body}` : ""}`;
     const meta = result.meta || {};
     return `${meta.translateError ? '<div class="notice">\u514D\u8D39\u7FFB\u8BD1\u989D\u5EA6\u53EF\u80FD\u5DF2\u7528\u5C3D\uFF0C\u53EF\u7A0D\u540E\u91CD\u8BD5</div>' : ""}${meta.dictionaryError ? '<div class="notice">\u8BCD\u5178\u670D\u52A1\u6682\u4E0D\u53EF\u7528\uFF0C\u97F3\u6807\u4E3A\u89C4\u5219\u63A8\u6D4B</div>' : ""}`;
   }
+  function renderExamplesCard(result) {
+    return `<div class="examples-card">${renderExamples(result)}</div>`;
+  }
   function renderResult(result) {
     state.result = result;
     state.favorite = false;
@@ -2673,16 +2682,19 @@ ${body}` : ""}`;
       <div id="translation-rows-wrap">${renderTranslationRows(result)}</div>
       ${result.type === "translation" ? '<div class="translation-note">\u70B9\u51FB\u4E0B\u65B9\u4EFB\u610F\u5355\u8BCD\u53EF\u5355\u72EC\u6717\u8BFB</div>' : ""}
       <div id="notice-wrap">${noticeHtml(result)}</div>
-      <div id="ipa-wrap">${(result.tokens || []).length ? renderIpaLine(result.tokens) : ""}</div>
-      <div class="actions">
-        <button class="btn" data-action="sentence">\u6717\u8BFB\u6574\u53E5</button>
-        ${result.type === "translation" ? '<button class="btn" data-action="words">\u9010\u8BCD\u6717\u8BFB</button>' : ""}
-        <button class="btn" data-action="favorite">\u6536\u85CF</button>
-        ${result.type === "word" ? '<button class="btn" data-action="addword">\u52A0\u5165\u751F\u8BCD\u672C</button>' : ""}
-        <button class="btn" data-action="retry"${degraded ? "" : " hidden"}>\u91CD\u8BD5</button>
+      <div class="pronounce-card">
+        <div id="ipa-wrap">${(result.tokens || []).length ? renderIpaLine(result.tokens) : ""}</div>
+        <div class="actions">
+          <button class="btn" data-action="sentence">\u6717\u8BFB\u6574\u53E5</button>
+          ${result.type === "translation" ? '<button class="btn" data-action="words">\u9010\u8BCD\u6717\u8BFB</button>' : ""}
+          <button class="btn" data-action="favorite">\u6536\u85CF</button>
+          ${result.type === "word" ? '<button class="btn" data-action="addword">\u52A0\u5165\u751F\u8BCD\u672C</button>' : ""}
+          <button class="btn" data-action="retry"${degraded ? "" : " hidden"}>\u91CD\u8BD5</button>
+        </div>
+        <div id="word-head-wrap">${result.word ? renderWordHead(result.word) : ""}</div>
       </div>
       <div id="word-wrap">${result.word ? renderWordBlock(result.word) : ""}</div>
-      <div id="examples-wrap">${result.type === "word" ? renderExamples(result) : ""}</div>
+      <div id="examples-wrap">${result.type === "word" ? renderExamplesCard(result) : ""}</div>
     </div>`;
     $("#result").innerHTML = html;
     state.currentSplit = null;
@@ -2705,13 +2717,15 @@ ${body}` : ""}`;
     if (!result || state.result !== result) return;
     const ipa = $("#ipa-wrap");
     if (ipa) ipa.innerHTML = (result.tokens || []).length ? renderIpaLine(result.tokens) : "";
+    const head = $("#word-head-wrap");
+    if (head) head.innerHTML = result.word ? renderWordHead(result.word) : "";
     const word = $("#word-wrap");
     if (word) word.innerHTML = result.word ? renderWordBlock(result.word) : "";
     if (result.type === "word" && result.word) {
       renderSplitCard(result.word.text);
     }
     const examples = $("#examples-wrap");
-    if (examples) examples.innerHTML = result.type === "word" ? renderExamples(result) : "";
+    if (examples) examples.innerHTML = result.type === "word" ? renderExamplesCard(result) : "";
   }
   function updateMetaDom(result) {
     if (!result || state.result !== result) return;

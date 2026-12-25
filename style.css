@@ -237,7 +237,19 @@ main {
 .guess-dot { color: #b45309; font-size: 11px; }
 .punct { color: var(--muted); font-size: 19px; }
 
-.word-block { margin-top: 18px; }
+.word-block { margin-top: 0; }
+.pronounce-card, .meaning-card, .examples-card {
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+}
+.pronounce-card .ipa-line { margin-top: 0; }
+.pronounce-card .actions { margin: 12px 0 0; }
+.pronounce-card .word-head { margin-top: 12px; }
+.meaning-card .meaning:first-child { margin-top: 0; }
+.examples-card .section-title { margin-top: 0; }
 .row { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .big-word { font-size: 32px; font-weight: 700; }
 .ipa {
