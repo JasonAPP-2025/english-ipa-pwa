@@ -282,6 +282,36 @@ main {
 .hanzi-char-head .hanzi-pinyin { font-size: 14px; }
 .hanzi-char-head .hanzi-wubi { margin-left: auto; font-size: 12px; padding: 2px 9px; }
 .hanzi-char .hanzi-explain { margin-top: 6px; font-size: 13px; padding-left: 42px; }
+/* 搜索区按钮组与页内嵌入面板（五笔编码 / 必应翻译） */
+.search-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.search-actions .btn { padding: 8px 14px; font-size: 14px; }
+.embed-card {
+  margin-top: 16px;
+  background: var(--card);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.embed-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 14px; border-bottom: 1px solid var(--border);
+}
+.embed-title { font-weight: 600; font-size: 14px; word-break: break-all; }
+.embed-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.embed-link {
+  font-size: 13px; color: var(--primary); text-decoration: none;
+  padding: 4px 12px; border-radius: 999px; background: var(--primary-soft); white-space: nowrap;
+}
+.embed-close { border: none; background: transparent; font-size: 24px; line-height: 1; color: var(--muted); padding: 0 6px; cursor: pointer; }
+.embed-frame { display: block; width: 100%; border: 0; background: #fff; height: 560px; }
+.embed-note { padding: 6px 14px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); }
+.embed-fallback { padding: 30px 16px; text-align: center; font-size: 14px; line-height: 1.7; }
+.embed-fallback .btn { margin-top: 12px; }
+@media (max-width: 560px) {
+  .embed-frame { height: 480px; }
+  .embed-head { flex-wrap: wrap; }
+}
 .actions a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .row { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .big-word { font-size: 32px; font-weight: 700; }

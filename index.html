@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
   <title>English IPA · 英语学习</title>
-  <link rel="stylesheet" href="style.css?v=19">
+  <link rel="stylesheet" href="style.css?v=20">
 </head>
 <body class="theme-light">
   <header class="topbar">
@@ -32,9 +32,14 @@
         <textarea id="input" rows="3" placeholder="输入英文单词或句子，例如 hello / How are you?"></textarea>
         <div class="search-row">
           <span class="hint">单词走词典，句子走翻译；最多 500 字符</span>
-          <button id="analyze-btn" class="btn primary">查询</button>
+          <div class="search-actions">
+            <button id="wubi-btn" class="btn" type="button">查五笔编码</button>
+            <button id="bing-btn" class="btn" type="button">必应翻译</button>
+            <button id="analyze-btn" class="btn primary">查询</button>
+          </div>
         </div>
       </div>
+      <div id="embed-panel"></div>
       <div id="query-status" class="status"></div>
       <div id="result"></div>
     </section>
@@ -143,7 +148,7 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="app.bundle.js?v=19"></script>
+  <script src="app.bundle.js?v=20"></script>
   <script>
     if ("serviceWorker" in navigator) {
       var hadController = !!navigator.serviceWorker.controller;

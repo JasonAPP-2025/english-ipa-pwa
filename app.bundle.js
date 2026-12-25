@@ -2177,7 +2177,7 @@ ${body}` : ""}`;
   // src/version.js
   var require_version = __commonJS({
     "src/version.js"(exports, module) {
-      module.exports = { VERSION: "19.2026.12.25" };
+      module.exports = { VERSION: "20.2026.12.25" };
     }
   });
 
@@ -2213,7 +2213,8 @@ ${body}` : ""}`;
     modalSymbol: "",
     currentSplit: null,
     translationProvider: "auto",
-    theme: "light"
+    theme: "light",
+    embed: null
   };
   var $ = (selector) => document.querySelector(selector);
   var $$ = (selector) => Array.from(document.querySelectorAll(selector));
@@ -2724,11 +2725,86 @@ ${body}` : ""}`;
     const meta = result.meta || {};
     return `${meta.translateError ? '<div class="notice">\u514D\u8D39\u7FFB\u8BD1\u989D\u5EA6\u53EF\u80FD\u5DF2\u7528\u5C3D\uFF0C\u53EF\u7A0D\u540E\u91CD\u8BD5</div>' : ""}${meta.dictionaryError ? '<div class="notice">\u8BCD\u5178\u670D\u52A1\u6682\u4E0D\u53EF\u7528\uFF0C\u97F3\u6807\u4E3A\u89C4\u5219\u63A8\u6D4B</div>' : ""}`;
   }
-  function bingTranslateUrl(result) {
-    const text = String(result.input || "").trim();
-    const from = result.type === "translation" ? "zh-Hans" : "en";
-    const to = result.type === "translation" ? "en" : "zh-Hans";
-    return `https://cn.bing.com/translator?ref=TThis&from=${from}&to=${to}&text=${encodeURIComponent(text)}`;
+  function hasChinese(text) {
+    return /[\u4e00-\u9fff]/.test(String(text || ""));
+  }
+  function embedUrl(kind, text) {
+    const value = String(text || "").trim();
+    if (kind === "wubi") {
+      return "https://wubi.xuelai.com/search/" + encodeURIComponent(value);
+    }
+    const zh = hasChinese(value);
+    return `https://cn.bing.com/translator?ref=TThis&from=${zh ? "zh-Hans" : "en"}&to=${zh ? "en" : "zh-Hans"}&text=${encodeURIComponent(value)}`;
+  }
+  var embedTimer = null;
+  function clearEmbedTimer() {
+    if (embedTimer) {
+      clearTimeout(embedTimer);
+      embedTimer = null;
+    }
+  }
+  function renderEmbedPanel() {
+    clearEmbedTimer();
+    const wrap = $("#embed-panel");
+    if (!wrap) return;
+    const embed = state.embed;
+    if (!embed) {
+      wrap.innerHTML = "";
+      return;
+    }
+    const url = embedUrl(embed.kind, embed.text);
+    const label = embed.kind === "wubi" ? "\u4E94\u7B14\u7F16\u7801" : "\u5FC5\u5E94\u7FFB\u8BD1";
+    const title = `${label} \xB7 ${embed.text}`;
+    const openLabel = embed.kind === "wubi" ? "\u5728\u4E94\u7B14\u7F16\u7801\u67E5\u8BE2\u6253\u5F00" : "\u5728\u5FC5\u5E94\u7FFB\u8BD1\u6253\u5F00";
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    const failed = embed.failed || offline;
+    const body = failed ? `<div class="embed-fallback">
+        <div>\u8BE5\u9875\u9762\u6682\u65F6\u65E0\u6CD5\u5185\u5D4C\u663E\u793A\uFF08\u5F53\u524D\u7F51\u7EDC\u4E0D\u53EF\u7528\uFF0C\u6216\u5BF9\u65B9\u7981\u6B62\u5D4C\u5165\uFF09\uFF0C\u8BF7\u5728\u65B0\u7A97\u53E3\u6253\u5F00\u3002</div>
+        <a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener">${openLabel}</a>
+      </div>` : `<iframe class="embed-frame" id="embed-frame" src="${esc(url)}" title="${esc(title)}"></iframe>`;
+    wrap.innerHTML = `<div class="embed-card">
+    <div class="embed-head">
+      <span class="embed-title">${esc(title)}</span>
+      <div class="embed-actions">
+        <a class="embed-link" href="${esc(url)}" target="_blank" rel="noopener">\u65B0\u7A97\u53E3\u6253\u5F00</a>
+        <button class="embed-close" type="button" data-embed-close title="\u5173\u95ED" aria-label="\u5173\u95ED">\xD7</button>
+      </div>
+    </div>
+    ${body}
+    <div class="embed-note">\u82E5\u4E0B\u65B9\u7A7A\u767D\uFF0C\u8BF7\u70B9\u53F3\u4E0A\u89D2\u300C\u65B0\u7A97\u53E3\u6253\u5F00\u300D</div>
+  </div>`;
+    if (!failed) {
+      const frame = $("#embed-frame");
+      if (frame) {
+        frame.addEventListener("load", clearEmbedTimer);
+        embedTimer = setTimeout(() => {
+          embedTimer = null;
+          if (state.embed === embed) {
+            embed.failed = true;
+            renderEmbedPanel();
+          }
+        }, 8e3);
+      }
+    }
+  }
+  function openEmbed(kind) {
+    const input = $("#input");
+    const text = String(input && input.value || "").trim();
+    if (!text) {
+      toast(kind === "wubi" ? "\u8BF7\u8F93\u5165\u4E2D\u6587" : "\u8BF7\u8F93\u5165\u8981\u7FFB\u8BD1\u7684\u5185\u5BB9");
+      return;
+    }
+    if (kind === "wubi" && !hasChinese(text)) {
+      toast("\u8BF7\u8F93\u5165\u4E2D\u6587");
+      return;
+    }
+    if (state.embed && state.embed.kind === kind && state.embed.text === text) {
+      state.embed = null;
+      renderEmbedPanel();
+      return;
+    }
+    state.embed = { kind, text, failed: false };
+    renderEmbedPanel();
   }
   function hanziSpeakSvg(size) {
     const s = size || 20;
@@ -2823,7 +2899,6 @@ ${body}` : ""}`;
           <button class="btn" data-action="favorite">\u6536\u85CF</button>
           ${result.type === "word" ? '<button class="btn" data-action="addword">\u52A0\u5165\u751F\u8BCD\u672C</button>' : ""}
           <button class="btn" data-action="retry"${degraded ? "" : " hidden"}>\u91CD\u8BD5</button>
-          <a class="btn" href="${esc(bingTranslateUrl(result))}" target="_blank" rel="noopener">\u5728\u5FC5\u5E94\u7FFB\u8BD1\u6253\u5F00</a>
         </div>
         <div id="word-head-wrap">${result.word ? renderWordHead(result.word) : ""}</div>
       </div>
@@ -3280,6 +3355,20 @@ ${body}` : ""}`;
     $("#analyze-btn").addEventListener("click", () => doAnalyze(false));
     $("#input").addEventListener("keydown", (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter") doAnalyze(false);
+    });
+    $("#wubi-btn").addEventListener("click", () => openEmbed("wubi"));
+    $("#bing-btn").addEventListener("click", () => openEmbed("bing"));
+    $("#embed-panel").addEventListener("click", (event) => {
+      if (event.target.closest("[data-embed-close]")) {
+        state.embed = null;
+        renderEmbedPanel();
+      }
+    });
+    window.addEventListener("online", () => {
+      if (state.embed && state.embed.failed) {
+        state.embed.failed = false;
+        renderEmbedPanel();
+      }
     });
     $("#result").addEventListener("click", onResultClick);
     $("#chart-search").addEventListener("input", (event) => {
