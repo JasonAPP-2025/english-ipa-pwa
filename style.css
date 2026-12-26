@@ -283,6 +283,7 @@ main {
 .hanzi-char-head .hanzi-wubi { margin-left: auto; font-size: 12px; padding: 2px 9px; }
 .hanzi-char .hanzi-explain { margin-top: 6px; font-size: 13px; padding-left: 42px; }
 /* 搜索区按钮组与页内嵌入面板（五笔编码 / 必应翻译） */
+#embed-panel { scroll-margin-top: 86px; }
 .search-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .search-actions .btn { padding: 8px 14px; font-size: 14px; }
 .embed-card {
@@ -655,6 +656,7 @@ main {
 }
 
 @media (max-width: 620px) {
+  #embed-panel { scroll-margin-top: 118px; }
   .topbar { flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px 16px; }
   .tabs { width: 100%; overflow-x: auto; }
   main { padding: 16px 12px 60px; }

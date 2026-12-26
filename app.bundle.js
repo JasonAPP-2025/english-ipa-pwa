@@ -2177,7 +2177,7 @@ ${body}` : ""}`;
   // src/version.js
   var require_version = __commonJS({
     "src/version.js"(exports, module) {
-      module.exports = { VERSION: "21.2026.12.25" };
+      module.exports = { VERSION: "22.2026.12.26" };
     }
   });
 
@@ -2896,6 +2896,10 @@ ${body}` : ""}`;
     }
     state.embed = { kind, text, failed: false };
     renderEmbedPanel();
+    const wrap = $("#embed-panel");
+    if (wrap && wrap.scrollIntoView) {
+      requestAnimationFrame(() => wrap.scrollIntoView({ behavior: "smooth", block: "start" }));
+    }
   }
   function hanziSpeakSvg(size) {
     const s = size || 20;
